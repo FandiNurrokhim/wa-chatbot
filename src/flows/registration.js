@@ -64,6 +64,7 @@ function handlePatientType(phone, text) {
       'Kelamin: \n' +
       'Alamat: \n' +
       'No HP: \n' +
+      'No Asuransi: (opsional, isi jika ada)\n' +
       '```\n\n' +
       '_Contoh pengisian:_\n' +
       'Nama: Budi Santoso\n' +
@@ -72,7 +73,8 @@ function handlePatientType(phone, text) {
       'Tgl Lahir: 05-03-1990\n' +
       'Kelamin: L\n' +
       'Alamat: Jl. Merdeka No.1, Bogor\n' +
-      'No HP: 08123456789\n\n' +
+      'No HP: 08123456789\n' +
+      'No Asuransi: 000927551\n\n' +
       '_Ketik 0 untuk batal_'
     );
   }
@@ -80,7 +82,6 @@ function handlePatientType(phone, text) {
 }
 
 /**
- * Parse multi-line form submission.
  * Accepts both "Nama: ..." and "nama ..." formats.
  */
 function parseFormFields(text) {
@@ -100,10 +101,15 @@ function parseFormFields(text) {
     'nomor hp': 'phone',
     hp: 'phone',
     telepon: 'phone',
+    'no asuransi': 'no_asuransi',
+    'nomor asuransi': 'no_asuransi',
+    asuransi: 'no_asuransi',
+    bpjs: 'no_asuransi',
+    'no bpjs': 'no_asuransi',
   };
 
   for (const line of lines) {
-    // Match "Key: Value" or "Key Value" patterns
+    // Match "Key: Value" atau "Key Value" patterns
     const match = line.match(/^([^:：]+)[：:](.+)$/);
     if (!match) continue;
 
@@ -132,9 +138,9 @@ function handleNewForm(phone, text) {
   const ymd = parseUserDate(tglInput);
   if (!ymd || !isValidDate(ymd)) errors.push('• *Tgl Lahir* format tidak valid (gunakan DD-MM-YYYY, misal: 05-03-1990)');
 
-  const kelamin = (fields.gender || '').toLowerCase();
-  const genderVal = /^(l|laki|laki[- ]laki|pria|male|1)$/.test(kelamin) ? 1
-    : /^(p|perempuan|wanita|female|2)$/.test(kelamin) ? 2 : null;
+  const kelamin = (fields.gender || '').toLowerCase().trim();
+  const genderVal = /^(l|1|lak|laki|pria|pri|cowok|cow|male|man|m|lk)/.test(kelamin) ? 1
+    : /^(p|2|per|pere|perem|wanita|wan|cewek|cew|female|woman|pr)/.test(kelamin) ? 2 : null;
   if (!genderVal) errors.push('• *Kelamin* isi L (laki-laki) atau P (perempuan)');
 
   if (!fields.alamat || fields.alamat.length < 5) errors.push('• *Alamat* terlalu pendek');
@@ -160,6 +166,7 @@ function handleNewForm(phone, text) {
     gender: genderVal,
     alamat: fields.alamat,
     phone: hp,
+    no_asuransi: (fields.no_asuransi || '').replace(/\s/g, ''),
   };
 
   sm.setState(phone, 'REG_NEW_FORM_CONFIRM', parsedData);
@@ -173,8 +180,9 @@ function handleNewForm(phone, text) {
     `🎂 Tgl Lahir      : ${parsedData.tanggal_lahir}\n` +
     `⚧️ Kelamin        : ${genderLabel}\n` +
     `🏠 Alamat         : ${parsedData.alamat}\n` +
-    `📱 No HP          : ${parsedData.phone}\n\n` +
-    '1️⃣ Data benar, lanjutkan\n' +
+    `📱 No HP          : ${parsedData.phone}\n` +
+    (parsedData.no_asuransi ? `🏥 No Asuransi   : ${parsedData.no_asuransi}\n` : '') +
+    '\n1️⃣ Data benar, lanjutkan\n' +
     '2️⃣ Isi ulang data\n' +
     '0️⃣ Batal'
   );
@@ -191,7 +199,8 @@ async function handleNewFormConfirm(phone, text) {
       'Tgl Lahir: \n' +
       'Kelamin: \n' +
       'Alamat: \n' +
-      'No HP: '
+      'No HP: \n' +
+      'No Asuransi: (opsional)'
     );
   }
   if (text !== '1') {
@@ -209,6 +218,7 @@ async function handleNewFormConfirm(phone, text) {
     gender: d.gender,
     alamat: d.alamat,
     phone: d.phone,
+    no_asuransi: d.no_asuransi || '',
   });
 
   if (result && result.status === 'Success') {
@@ -269,7 +279,7 @@ function handlePatientConfirm(phone, text, data) {
   return '❗ Pilih 1 (Lanjutkan) atau 2 (Cari ulang):';
 }
 
-// ─── Clinic / Doctor / Date / Slot / Payment ─────────────────────────────────
+// ─── Poli / Dokter / Tanggal / Kuota / Metode Pembayaran ─────────────────────────────────
 
 async function showClinics(phone, data) {
   const result = await api.getClinics();
@@ -298,7 +308,7 @@ async function handleSelectClinic(phone, text, data) {
     return '❌ Gagal memuat daftar dokter. Coba lagi.';
   }
 
-  // Filter: only doctors with schedules
+  // Filter: hanya dokter yang punya jadwal
   const doctors = (result.data || []).filter(
     d => d.jadwal_dokter && d.jadwal_dokter.length > 0
   );
@@ -322,7 +332,7 @@ async function handleSelectDoctor(phone, text, data) {
 
   const doctor = entry.dokter;
 
-  // Get weekly schedule
+  // Get jadwal dokter seminggu
   const result = await api.getSchedules(doctor.id, data.clinic.id);
   if (!result || result.status !== 'Success' || !result.data || result.data.length === 0) {
     return `⚠️ Jadwal dokter *${doctor.nama}* tidak tersedia.\n\nKetik *0* untuk kembali.`;
@@ -348,12 +358,12 @@ async function handleSelectDate(phone, text, data) {
   const dateItem = pickFromList(text, data.availableDates);
   if (!dateItem) return `❗ Pilih nomor 1–${data.availableDates.length}:`;
 
-  // Fetch real-time schedule for that date to get quota
+  // Fetch jadwal dokter berdasarkan rentang waktu
   const result = await api.getScheduleByDate(dateItem.ymd, data.doctor.id);
-  let slots = dateItem.slots; // fallback: slots from weekly schedule
+  let slots = dateItem.slots;
 
   if (result && result.status === 'Success' && result.data) {
-    // Find selected doctor in that day's data
+    // Cari dokter di hari yang dipilih
     for (const poli of result.data.poliklinik || []) {
       for (const doc of poli.dokter || []) {
         if (String(doc.dokter_id) === String(data.doctor.id)) {
@@ -369,7 +379,7 @@ async function handleSelectDate(phone, text, data) {
       }
     }
   } else {
-    // Fallback: map weekly slots
+    // Fallback: map mingguan ke format yang sama
     slots = slots.map(s => ({
       id: s.id,
       jam: s.jam,
@@ -402,7 +412,7 @@ async function handleSelectSlot(phone, text, data) {
   const slot = pickFromList(text, data.slotList);
   if (!slot) return `❗ Pilih nomor 1–${data.slotList.length}:`;
 
-  // Get payment options from quota API
+  // Fetch metode pembayaran dari api
   const quotaResult = await api.getQuota(data.doctor.id);
   let paymentOptions = [];
 
@@ -410,7 +420,7 @@ async function handleSelectSlot(phone, text, data) {
     const dayKey = getDayKey(data.selectedDate.ymd);
     const dayQuotas = (quotaResult.data.kuota || {})[dayKey] || {};
 
-    // Build distinct payment options
+    // Map metode pembayaran dari api
     const seen = new Set();
     const addOption = (label, bayarId) => {
       if (!seen.has(bayarId)) {
@@ -420,13 +430,18 @@ async function handleSelectSlot(phone, text, data) {
     };
 
     for (const q of (dayQuotas.batas_kuota_bpjs || [])) {
-      addOption('BPJS Kesehatan', q.pembayaran_perusahaan_tipe || 22);
+      const label = q.jenis_bayar === 'bpjs' ? 'BPJS Kesehatan'
+        : q.perusahaan_tipe?.nama ? `BPJS - ${q.perusahaan_tipe.nama}`
+        : 'BPJS Kesehatan';
+      addOption(label, q.id || q.pembayaran_perusahaan_tipe || 22);
     }
     for (const q of (dayQuotas.batas_kuota_non_bpjs || [])) {
-      addOption(
-        q.perusahaan_tipe ? `Asuransi ${q.perusahaan_tipe.nama}` : 'Umum / Tunai',
-        q.pembayaran_perusahaan_tipe || 1
-      );
+      const label = q.jenis_bayar === 'asuransi'
+        ? (q.perusahaan_tipe?.nama ? `Asuransi - ${q.perusahaan_tipe.nama}` : 'Asuransi / Non-BPJS')
+        : q.jenis_bayar === 'umum' ? 'Umum / Tunai'
+        : q.perusahaan_tipe?.nama ? `Asuransi - ${q.perusahaan_tipe.nama}`
+        : 'Umum / Tunai';
+      addOption(label, q.id || q.pembayaran_perusahaan_tipe || 1);
     }
   }
 
